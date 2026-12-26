@@ -1,0 +1,7 @@
+/target
+Cargo.lock
+.unsloppy/
+.deslop/
+.tokensave/
+*.swp
+.DS_Store
