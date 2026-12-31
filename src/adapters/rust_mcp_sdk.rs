@@ -109,7 +109,7 @@ impl<R: CommandRunner + 'static> RustMcpUsageServer<R> {
     pub fn from_catalog(catalog: ServerCatalog, runner: R) -> Self {
         let tools = rust_mcp_tools_from_catalog(&catalog);
         Self {
-            state: AdapterState::new(catalog, tools, runner),
+            state: AdapterState::from_parts(catalog, tools, runner),
         }
     }
 

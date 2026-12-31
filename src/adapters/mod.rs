@@ -36,7 +36,7 @@ impl<T, R> Clone for AdapterState<T, R> {
 }
 
 impl<T, R: CommandRunner + 'static> AdapterState<T, R> {
-    pub(crate) fn new(catalog: ServerCatalog, tools: Vec<T>, runner: R) -> Self {
+    pub(crate) fn from_parts(catalog: ServerCatalog, tools: Vec<T>, runner: R) -> Self {
         let descriptors = catalog.tool_map();
         Self {
             catalog: Arc::new(catalog),
@@ -59,7 +59,7 @@ impl<T, R: CommandRunner + 'static> AdapterState<T, R> {
                 })?;
         let empty = Map::new();
         let args = arguments.unwrap_or(&empty);
-        let argv = descriptor.arguments_to_argv(args)?;
-        self.runner.execute(descriptor, &argv).await
+        let tokens = descriptor.arguments_to_argv(args)?;
+        self.runner.execute(descriptor, &tokens).await
     }
 }

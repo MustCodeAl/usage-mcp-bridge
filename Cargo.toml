@@ -1,6 +1,6 @@
 [package]
 name = "usage-mcp-bridge"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 authors = ["MustCodeAl"]
@@ -36,8 +36,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", default-features = false, features = ["process", "rt"], optional = true }
-usage-lib = { version = "7.7", default-features = false, optional = true }
-usage-rs = "7.7"
+usage-lib = { version = "8.0", default-features = false, optional = true }
+usage-rs = "8.0"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }
@@ -48,8 +48,11 @@ unsafe_op_in_unsafe_fn = "deny"
 missing_docs = "warn"
 missing_debug_implementations = "warn"
 unreachable_pub = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
 
 [lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
@@ -64,8 +67,15 @@ struct_excessive_bools = "deny"
 clone_on_ref_ptr = "deny"
 rc_buffer = "deny"
 redundant_clone = "warn"
+as_conversions = "warn"
 cast_possible_truncation = "warn"
 cast_sign_loss = "warn"
 string_add = "warn"
+wildcard_imports = "warn"
 missing_errors_doc = "warn"
 missing_panics_doc = "warn"
+missing_assert_message = "warn"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+module_inception = "allow"
+enum_glob_use = "allow"

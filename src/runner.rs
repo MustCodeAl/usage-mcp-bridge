@@ -7,7 +7,7 @@ use crate::error::BridgeError;
 use crate::model::ToolDescriptor;
 
 /// Outcome of executing a CLI invocation for an MCP tool call.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct CommandOutput {
     /// Captured standard output text.
@@ -115,11 +115,11 @@ impl CommandRunner for ProcessRunner {
     fn execute<'a>(&'a self, _tool: &'a ToolDescriptor, argv: &'a [String]) -> RunnerFuture<'a> {
         let binary = self.binary.clone();
         let working_dir = self.working_dir.clone();
-        let args = argv.to_vec();
+        let tokens = argv.to_vec();
 
         Box::pin(async move {
             let mut cmd = tokio::process::Command::new(&binary);
-            cmd.args(&args)
+            cmd.args(&tokens)
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped());
@@ -136,3 +136,10 @@ impl CommandRunner for ProcessRunner {
         })
     }
 }
+
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<CommandOutput>();
+    #[cfg(any(feature = "rmcp", feature = "rust-mcp-sdk"))]
+    assert_send_sync::<ProcessRunner>();
+};
