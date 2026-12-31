@@ -23,6 +23,12 @@ enum FlagAttachMode {
     RequireEquals,
 }
 
+#[derive(Clone, Copy)]
+enum BoolValueSyntax {
+    SwitchOnly,
+    AcceptsEquals,
+}
+
 /// Translates an MCP tool call's JSON argument map into exact CLI `argv` tokens (excluding `argv[0]`)
 /// ready to pass to `MyCli::parse_from(&argv)` or `tokio::process::Command::args(&argv)`.
 ///
@@ -68,93 +74,114 @@ impl ToolDescriptor {
     /// Returns [`BridgeError`] if an unknown parameter is supplied, a required parameter is
     /// missing, a value has an incompatible JSON type, or a choice/count validation fails.
     pub fn arguments_to_argv(&self, args: &Map<String, Value>) -> Result<Vec<String>, BridgeError> {
-        let known_keys: BTreeSet<&str> = self
-            .parameters
-            .iter()
-            .map(|param| param.name.as_str())
-            .collect();
+        validate_known_parameters(&self.name, &self.parameters, args)?;
 
-        for key in args.keys() {
-            if !known_keys.contains(key.as_str()) {
-                return Err(BridgeError::UnknownParameter {
-                    tool: self.name.clone(),
-                    parameter: key.clone(),
-                });
-            }
-        }
-
-        let mut argv = self.command_path.clone();
-
-        for param in &self.parameters {
-            if matches!(param.binding, ParameterBinding::Positional { .. }) {
-                continue;
-            }
-            let value = args.get(&param.name).filter(|val| !val.is_null());
-            match value {
-                None if param.required => return Err(missing_required(&self.name, &param.name)),
-                None => {}
-                Some(val) => emit_flag_tokens(&self.name, param, val, &mut argv)?,
-            }
-        }
-
-        let mut positionals: Vec<(usize, &ParameterDescriptor)> = self
-            .parameters
-            .iter()
-            .filter_map(|param| match param.binding {
-                ParameterBinding::Positional { index, .. } => Some((index, param)),
-                ParameterBinding::BoolFlag { .. }
-                | ParameterBinding::CountFlag { .. }
-                | ParameterBinding::ValueFlag { .. } => None,
-            })
-            .collect();
-        positionals.sort_by_key(|(index, _)| *index);
-
-        let mut pending_positionals: Vec<String> = Vec::new();
-        let mut force_double_dash = false;
-
-        for (_, param) in positionals {
-            let ParameterBinding::Positional {
-                variadic,
-                requires_double_dash,
-                ..
-            } = param.binding
-            else {
-                continue;
-            };
-            let arity = if variadic {
-                ValueArity::Multiple
-            } else {
-                ValueArity::Single
-            };
-            let value = args.get(&param.name).filter(|val| !val.is_null());
-            match value {
-                None if param.required => return Err(missing_required(&self.name, &param.name)),
-                None => {}
-                Some(val) => {
-                    let tokens = extract_value_tokens(&self.name, param, val, arity)?;
-                    if tokens.is_empty() && param.required {
-                        return Err(missing_required(&self.name, &param.name));
-                    }
-                    if requires_double_dash && !tokens.is_empty() {
-                        force_double_dash = true;
-                    }
-                    if tokens.iter().any(|tok| tok.starts_with('-')) {
-                        force_double_dash = true;
-                    }
-                    pending_positionals.extend(tokens);
-                }
-            }
-        }
-
-        if !pending_positionals.is_empty() {
-            if force_double_dash {
-                argv.push("--".to_owned());
-            }
-            argv.extend(pending_positionals);
-        }
-
-        Ok(argv)
+        let mut tokens = self.command_path.clone();
+        append_flag_arguments(&self.name, &self.parameters, args, &mut tokens)?;
+        append_positional_arguments(&self.name, &self.parameters, args, &mut tokens)?;
+        Ok(tokens)
     }
+}
+
+fn validate_known_parameters(
+    tool_name: &str,
+    parameters: &[ParameterDescriptor],
+    args: &Map<String, Value>,
+) -> Result<(), BridgeError> {
+    let known_keys: BTreeSet<&str> = parameters.iter().map(|param| param.name.as_str()).collect();
+
+    for key in args.keys() {
+        if !known_keys.contains(key.as_str()) {
+            return Err(BridgeError::UnknownParameter {
+                tool: tool_name.to_owned(),
+                parameter: key.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn append_flag_arguments(
+    tool_name: &str,
+    parameters: &[ParameterDescriptor],
+    args: &Map<String, Value>,
+    tokens: &mut Vec<String>,
+) -> Result<(), BridgeError> {
+    for param in parameters {
+        if matches!(param.binding, ParameterBinding::Positional { .. }) {
+            continue;
+        }
+        let value = args.get(&param.name).filter(|val| !val.is_null());
+        match value {
+            None if param.required => return Err(missing_required(tool_name, &param.name)),
+            None => {}
+            Some(val) => emit_flag_tokens(tool_name, param, val, tokens)?,
+        }
+    }
+    Ok(())
+}
+
+fn append_positional_arguments(
+    tool_name: &str,
+    parameters: &[ParameterDescriptor],
+    args: &Map<String, Value>,
+    tokens: &mut Vec<String>,
+) -> Result<(), BridgeError> {
+    let mut positionals: Vec<(usize, &ParameterDescriptor)> = parameters
+        .iter()
+        .filter_map(|param| match param.binding {
+            ParameterBinding::Positional { index, .. } => Some((index, param)),
+            ParameterBinding::BoolFlag { .. }
+            | ParameterBinding::CountFlag { .. }
+            | ParameterBinding::ValueFlag { .. } => None,
+        })
+        .collect();
+    positionals.sort_by_key(|(index, _)| *index);
+
+    let mut pending_positionals: Vec<String> = Vec::new();
+    let mut force_double_dash = false;
+
+    for (_, param) in positionals {
+        let ParameterBinding::Positional {
+            variadic,
+            requires_double_dash,
+            ..
+        } = param.binding
+        else {
+            continue;
+        };
+        let arity = if variadic {
+            ValueArity::Multiple
+        } else {
+            ValueArity::Single
+        };
+        let value = args.get(&param.name).filter(|val| !val.is_null());
+        match value {
+            None if param.required => return Err(missing_required(tool_name, &param.name)),
+            None => {}
+            Some(val) => {
+                let extracted = extract_value_tokens(tool_name, param, val, arity)?;
+                if extracted.is_empty() && param.required {
+                    return Err(missing_required(tool_name, &param.name));
+                }
+                if requires_double_dash && !extracted.is_empty() {
+                    force_double_dash = true;
+                }
+                if extracted.iter().any(|tok| tok.starts_with('-')) {
+                    force_double_dash = true;
+                }
+                pending_positionals.extend(extracted);
+            }
+        }
+    }
+
+    if !pending_positionals.is_empty() {
+        if force_double_dash {
+            tokens.push("--".to_owned());
+        }
+        tokens.extend(pending_positionals);
+    }
+    Ok(())
 }
 
 fn missing_required(tool: &str, parameter: &str) -> BridgeError {
@@ -184,72 +211,130 @@ fn emit_flag_tokens(
             negate,
             bool_value,
         } => {
-            let enabled = value
-                .as_bool()
-                .ok_or_else(|| invalid_type(tool_name, &param.name, "boolean"))?;
-            if enabled {
-                argv.push(flag.to_owned());
-            } else if let Some(neg_flag) = negate {
-                argv.push(neg_flag.to_owned());
-            } else if *bool_value && flag.starts_with("--") {
-                argv.push(format!("{flag}=false"));
-            }
+            let syntax = if *bool_value {
+                BoolValueSyntax::AcceptsEquals
+            } else {
+                BoolValueSyntax::SwitchOnly
+            };
+            emit_bool_flag(
+                tool_name,
+                &param.name,
+                flag,
+                negate.as_deref(),
+                syntax,
+                value,
+                argv,
+            )
         }
         ParameterBinding::CountFlag { flag } => {
-            let count = value
-                .as_i64()
-                .ok_or_else(|| invalid_type(tool_name, &param.name, "non-negative integer"))?;
-            if count < 0 || count.cast_unsigned() > MAX_COUNT_FLAG_REPEAT {
-                return Err(BridgeError::InvalidCount {
-                    tool: tool_name.to_owned(),
-                    parameter: param.name.clone(),
-                    count,
-                    max: MAX_COUNT_FLAG_REPEAT,
-                });
-            }
-            for _ in 0..count {
-                argv.push(flag.to_owned());
-            }
+            emit_count_flag(tool_name, &param.name, flag, value, argv)
         }
-        ParameterBinding::ValueFlag {
-            flag,
-            multiple,
-            variadic,
-            require_equals,
-            delimiter,
-        } => {
-            let arity = if *multiple {
-                ValueArity::Multiple
-            } else {
-                ValueArity::Single
-            };
-            let attach = if *require_equals {
-                FlagAttachMode::RequireEquals
-            } else {
-                FlagAttachMode::DetachedOrAuto
-            };
-            let tokens = extract_value_tokens(tool_name, param, value, arity)?;
-            if tokens.is_empty() {
-                if param.required {
-                    return Err(missing_required(tool_name, &param.name));
-                }
-                return Ok(());
-            }
-            if *variadic && !*require_equals {
-                if let Some(delim) = delimiter {
-                    let joined = tokens.join(&delim.to_string());
-                    push_flag_value(argv, flag, &joined, FlagAttachMode::DetachedOrAuto);
-                } else {
-                    argv.push(flag.to_owned());
-                    argv.extend(tokens);
-                }
-            } else {
-                for token in tokens {
-                    push_flag_value(argv, flag, &token, attach);
-                }
-            }
+        ParameterBinding::ValueFlag { .. } => emit_value_flag(tool_name, param, value, argv),
+        ParameterBinding::Positional { .. } => Ok(()),
+    }
+}
+
+fn emit_bool_flag(
+    tool_name: &str,
+    param_name: &str,
+    flag: &str,
+    negate: Option<&str>,
+    syntax: BoolValueSyntax,
+    value: &Value,
+    argv: &mut Vec<String>,
+) -> Result<(), BridgeError> {
+    let enabled = value
+        .as_bool()
+        .ok_or_else(|| invalid_type(tool_name, param_name, "boolean"))?;
+    if enabled {
+        argv.push(flag.to_owned());
+    } else if let Some(neg_flag) = negate {
+        argv.push(neg_flag.to_owned());
+    } else if matches!(syntax, BoolValueSyntax::AcceptsEquals) && flag.starts_with("--") {
+        argv.push(format!("{flag}=false"));
+    }
+    Ok(())
+}
+
+fn emit_count_flag(
+    tool_name: &str,
+    param_name: &str,
+    flag: &str,
+    value: &Value,
+    argv: &mut Vec<String>,
+) -> Result<(), BridgeError> {
+    if let Some(count) = value.as_i64() {
+        if count < 0 || count.cast_unsigned() > MAX_COUNT_FLAG_REPEAT {
+            return Err(BridgeError::InvalidCount {
+                tool: tool_name.to_owned(),
+                parameter: param_name.to_owned(),
+                count,
+                max: MAX_COUNT_FLAG_REPEAT,
+            });
         }
-        ParameterBinding::Positional { .. } => {}
+        for _ in 0..count {
+            argv.push(flag.to_owned());
+        }
+        return Ok(());
+    }
+    if let Some(count) = value.as_u64() {
+        return Err(BridgeError::InvalidValue {
+            tool: tool_name.to_owned(),
+            parameter: param_name.to_owned(),
+            reason: format!("count `{count}` exceeds maximum supported {MAX_COUNT_FLAG_REPEAT}"),
+        });
+    }
+    Err(invalid_type(tool_name, param_name, "non-negative integer"))
+}
+
+fn emit_value_flag(
+    tool_name: &str,
+    param: &ParameterDescriptor,
+    value: &Value,
+    argv: &mut Vec<String>,
+) -> Result<(), BridgeError> {
+    let ParameterBinding::ValueFlag {
+        flag,
+        multiple,
+        variadic,
+        require_equals,
+        delimiter,
+    } = &param.binding
+    else {
+        return Ok(());
+    };
+
+    let arity = if *multiple {
+        ValueArity::Multiple
+    } else {
+        ValueArity::Single
+    };
+    let attach = if *require_equals {
+        FlagAttachMode::RequireEquals
+    } else {
+        FlagAttachMode::DetachedOrAuto
+    };
+    let tokens = extract_value_tokens(tool_name, param, value, arity)?;
+    if tokens.is_empty() {
+        if param.required {
+            return Err(missing_required(tool_name, &param.name));
+        }
+        return Ok(());
+    }
+    if *variadic && !*require_equals {
+        if let Some(delim) = delimiter {
+            let mut buf = [0u8; 4];
+            let sep = delim.encode_utf8(&mut buf);
+            let joined = tokens.join(sep);
+            push_flag_value(argv, flag, &joined, FlagAttachMode::DetachedOrAuto);
+        } else {
+            argv.push(flag.clone());
+            argv.extend(tokens);
+        }
+    } else {
+        for token in tokens {
+            push_flag_value(argv, flag, &token, attach);
+        }
     }
     Ok(())
 }

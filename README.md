@@ -1,9 +1,11 @@
 # usage-mcp-bridge
 
-Auto-generate Model Context Protocol (MCP) tool schemas, runtime CLI `argv` dispatchers, live MCP servers, and Rust source modules from any [`usage-rs`](https://docs.rs/usage-rs) (`#[derive(Cli)]`) or `.usage.kdl` CLI specification — with first-class support for **both** Rust MCP SDKs:
+Auto-generate Model Context Protocol (MCP) tool schemas, runtime CLI `argv` dispatchers, live MCP servers, and Rust source modules from any [`usage-rs`](https://docs.rs/usage-rs) (`#[derive(Cli)]`) or `.usage.kdl` CLI specification, with first-class support for **both** Rust MCP SDKs:
 
-- **`rmcp`** (`3.14+`, official Rust MCP SDK — `#[tool_router]`, `#[tool]`, `rmcp::model::Tool`, `rmcp::ServerHandler`)
-- **`rust-mcp-sdk`** (`2.3+` / `rust-mcp-schema` `2.1+` — `#[mcp_tool]`, `tool_box!`, `rust_mcp_sdk::schema::Tool`, `rust_mcp_sdk::mcp_server::ServerHandler`)
+- **`rmcp`** (`3.14+`, official Rust MCP SDK: `#[tool_router]`, `#[tool]`, `rmcp::model::Tool`, `rmcp::ServerHandler`)
+- **`rust-mcp-sdk`** (`2.3+` / `rust-mcp-schema` `2.1+`: `#[mcp_tool]`, `tool_box!`, `rust_mcp_sdk::schema::Tool`, `rust_mcp_sdk::mcp_server::ServerHandler`)
+
+Targets `usage-rs` `8.0+` and `usage-lib` `8.0+` (`default-features = false`; `usage-lib` `8.0` replaced `miette` with `jdx-err`). Because `usage-rs` `8.0` removed `Flag::binding_type`, value flags extracted from compiled `Spec` tables emit `string` or `string[]` schemas (matching `.usage.kdl` extraction), while count flags emit `integer` and switch flags emit `boolean`.
 
 ## Features
 

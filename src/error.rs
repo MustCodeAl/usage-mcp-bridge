@@ -129,3 +129,8 @@ impl fmt::Display for RunnerMessageError {
 }
 
 impl std::error::Error for RunnerMessageError {}
+
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<BridgeError>();
+};

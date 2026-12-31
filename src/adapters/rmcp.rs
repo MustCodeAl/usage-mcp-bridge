@@ -3,7 +3,6 @@
 
 use std::borrow::Cow;
 use std::fmt;
-use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -93,7 +92,7 @@ impl<R: CommandRunner + 'static> RmcpUsageServer<R> {
     pub fn from_catalog(catalog: ServerCatalog, runner: R) -> Self {
         let tools = rmcp_tools_from_catalog(&catalog);
         Self {
-            state: AdapterState::new(catalog, tools, runner),
+            state: AdapterState::from_parts(catalog, tools, runner),
         }
     }
 
@@ -196,10 +195,6 @@ fn output_to_rmcp_result(output: &CommandOutput) -> CallToolResult {
     }
 }
 
-#[expect(
-    clippy::manual_async_fn,
-    reason = "rmcp::ServerHandler declares these methods returning `impl Future`"
-)]
 impl<R: CommandRunner + 'static> ServerHandler for RmcpUsageServer<R> {
     fn get_info(&self) -> ServerConfig {
         let capabilities = ServerCapabilities::builder().enable_tools().build();
@@ -215,25 +210,21 @@ impl<R: CommandRunner + 'static> ServerHandler for RmcpUsageServer<R> {
         &self,
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
-    ) -> impl Future<Output = Result<ListToolsResult, ErrorData>> + '_ {
-        async move {
-            Ok(ListToolsResult {
-                tools: self.state.tools.to_vec(),
-                ..Default::default()
-            })
-        }
+    ) -> impl std::future::Future<Output = Result<ListToolsResult, ErrorData>> + Send + '_ {
+        std::future::ready(Ok(ListToolsResult {
+            tools: self.state.tools.to_vec(),
+            ..ListToolsResult::default()
+        }))
     }
 
-    fn call_tool(
+    async fn call_tool(
         &self,
         request: CallToolRequestParams,
         _context: RequestContext<RoleServer>,
-    ) -> impl Future<Output = Result<CallToolResponse, ErrorData>> + '_ {
-        async move {
-            let result = self
-                .dispatch_call(request.name.as_ref(), request.arguments.as_ref())
-                .await?;
-            Ok(CallToolResponse::Complete(result))
-        }
+    ) -> Result<CallToolResponse, ErrorData> {
+        let result = self
+            .dispatch_call(request.name.as_ref(), request.arguments.as_ref())
+            .await?;
+        Ok(CallToolResponse::Complete(result))
     }
 }

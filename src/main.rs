@@ -67,7 +67,7 @@ struct CommonSpecArgs {
     /// How command paths map to MCP tool names.
     #[usage(long, value_enum)]
     naming: Option<NamingArg>,
-    /// Custom snake_case prefix for tool names (overrides `--naming`).
+    /// Custom `snake_case` prefix for tool names (overrides `--naming`).
     #[usage(long)]
     prefix: Option<String>,
     /// Subcommand names or space-separated paths to skip (repeatable).
@@ -149,6 +149,11 @@ fn run(cli: BridgeCli) -> Result<(), CliError> {
             };
             let source = generate_mcp_module_from_catalog(&catalog, target, &codegen_options);
             if let Some(path) = args.output {
+                if let Some(parent) = path.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    fs::create_dir_all(parent)?;
+                }
                 fs::write(path, source)?;
             } else {
                 io::stdout().write_all(source.as_bytes())?;

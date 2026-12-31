@@ -2,8 +2,8 @@
 
 use std::fmt::Write as _;
 
-use crate::codegen::{escape_rust_ident, quote_rust_str};
-use crate::model::{ParameterBinding, ParameterDescriptor, ToolDescriptor};
+use crate::codegen::common::{escape_rust_ident, quote_rust_str};
+use crate::model::{MAX_COUNT_FLAG_REPEAT, ParameterBinding, ParameterDescriptor, ToolDescriptor};
 
 #[derive(Clone, Copy)]
 enum FieldRequirement {
@@ -13,8 +13,15 @@ enum FieldRequirement {
 
 #[derive(Clone, Copy)]
 enum ValueAttachStyle {
-    Detached,
+    DetachedLong,
+    DetachedShort,
     Equals,
+}
+
+#[derive(Clone, Copy)]
+enum DoubleDashPolicy {
+    Required,
+    AutoOnLeadingDash,
 }
 
 pub(crate) fn render_to_argv_impl(out: &mut String, struct_name: &str, tool: &ToolDescriptor) {
@@ -105,7 +112,10 @@ fn render_flag_push(out: &mut String, param: &ParameterDescriptor) {
                 FieldRequirement::Required => format!("self.{ident}"),
                 FieldRequirement::Optional => format!("self.{ident}.unwrap_or(0)"),
             };
-            let _ = writeln!(out, "        for _ in 0..({expr}).clamp(0, 32) {{");
+            let _ = writeln!(
+                out,
+                "        for _ in 0..({expr}).clamp(0, {MAX_COUNT_FLAG_REPEAT}) {{"
+            );
             let _ = writeln!(out, "            argv.push({flag_lit}.to_owned());");
             let _ = writeln!(out, "        }}");
         }
@@ -155,12 +165,6 @@ fn render_bool_flag(
     }
 }
 
-#[derive(Clone, Copy)]
-enum DoubleDashPolicy {
-    Required,
-    AutoOnLeadingDash,
-}
-
 fn render_value_flag(
     out: &mut String,
     ident: &str,
@@ -170,8 +174,9 @@ fn render_value_flag(
     let ParameterBinding::ValueFlag {
         flag,
         multiple,
+        variadic,
         require_equals,
-        ..
+        delimiter,
     } = binding
     else {
         return;
@@ -179,25 +184,20 @@ fn render_value_flag(
 
     let attach = if *require_equals {
         ValueAttachStyle::Equals
+    } else if flag.starts_with("--") {
+        ValueAttachStyle::DetachedLong
     } else {
-        ValueAttachStyle::Detached
+        ValueAttachStyle::DetachedShort
     };
     let flag_lit = quote_rust_str(flag);
+
+    if *multiple && *variadic && !*require_equals {
+        render_variadic_value_flag(out, ident, req, &flag_lit, *delimiter, attach);
+        return;
+    }
+
     if *multiple {
-        match req {
-            FieldRequirement::Required => {
-                let _ = writeln!(out, "        for value in &self.{ident} {{");
-                write_flag_value_push(out, "            ", &flag_lit, "value", attach);
-                let _ = writeln!(out, "        }}");
-            }
-            FieldRequirement::Optional => {
-                let _ = writeln!(out, "        if let Some(values) = &self.{ident} {{");
-                let _ = writeln!(out, "            for value in values {{");
-                write_flag_value_push(out, "                ", &flag_lit, "value", attach);
-                let _ = writeln!(out, "            }}");
-                let _ = writeln!(out, "        }}");
-            }
-        }
+        render_repeatable_value_flag(out, ident, req, &flag_lit, attach);
     } else {
         match req {
             FieldRequirement::Required => {
@@ -211,6 +211,71 @@ fn render_value_flag(
             }
         }
     }
+}
+
+fn render_repeatable_value_flag(
+    out: &mut String,
+    ident: &str,
+    req: FieldRequirement,
+    flag_lit: &str,
+    attach: ValueAttachStyle,
+) {
+    match req {
+        FieldRequirement::Required => {
+            let _ = writeln!(out, "        for value in &self.{ident} {{");
+            write_flag_value_push(out, "            ", flag_lit, "value", attach);
+            let _ = writeln!(out, "        }}");
+        }
+        FieldRequirement::Optional => {
+            let _ = writeln!(out, "        if let Some(values) = &self.{ident} {{");
+            let _ = writeln!(out, "            for value in values {{");
+            write_flag_value_push(out, "                ", flag_lit, "value", attach);
+            let _ = writeln!(out, "            }}");
+            let _ = writeln!(out, "        }}");
+        }
+    }
+}
+
+fn render_variadic_value_flag(
+    out: &mut String,
+    ident: &str,
+    req: FieldRequirement,
+    flag_lit: &str,
+    delimiter: Option<char>,
+    attach: ValueAttachStyle,
+) {
+    let (pad, closing) = match req {
+        FieldRequirement::Required => {
+            let _ = writeln!(out, "        if !self.{ident}.is_empty() {{");
+            let _ = writeln!(out, "            let values = &self.{ident};");
+            ("            ", false)
+        }
+        FieldRequirement::Optional => {
+            let _ = writeln!(out, "        if let Some(values) = &self.{ident} {{");
+            let _ = writeln!(out, "            if !values.is_empty() {{");
+            ("                ", true)
+        }
+    };
+
+    if let Some(delim) = delimiter {
+        let mut buf = [0u8; 4];
+        let sep_lit = quote_rust_str(delim.encode_utf8(&mut buf));
+        let _ = writeln!(
+            out,
+            "{pad}let joined = values.iter().map(ToString::to_string).collect::<Vec<_>>().join({sep_lit});"
+        );
+        write_flag_value_push(out, pad, flag_lit, "joined", attach);
+    } else {
+        let _ = writeln!(out, "{pad}argv.push({flag_lit}.to_owned());");
+        let _ = writeln!(out, "{pad}for value in values {{");
+        let _ = writeln!(out, "{pad}    argv.push(value.to_string());");
+        let _ = writeln!(out, "{pad}}}");
+    }
+
+    if closing {
+        let _ = writeln!(out, "            }}");
+    }
+    let _ = writeln!(out, "        }}");
 }
 
 fn write_flag_value_push(
@@ -227,7 +292,19 @@ fn write_flag_value_push(
                 "{indent}argv.push(format!(\"{{}}={{}}\", {flag_lit}, {value_expr}));"
             );
         }
-        ValueAttachStyle::Detached => {
+        ValueAttachStyle::DetachedLong => {
+            let _ = writeln!(out, "{indent}let rendered = {value_expr}.to_string();");
+            let _ = writeln!(out, "{indent}if rendered.starts_with('-') {{");
+            let _ = writeln!(
+                out,
+                "{indent}    argv.push(format!(\"{{}}={{rendered}}\", {flag_lit}));"
+            );
+            let _ = writeln!(out, "{indent}}} else {{");
+            let _ = writeln!(out, "{indent}    argv.push({flag_lit}.to_owned());");
+            let _ = writeln!(out, "{indent}    argv.push(rendered);");
+            let _ = writeln!(out, "{indent}}}");
+        }
+        ValueAttachStyle::DetachedShort => {
             let _ = writeln!(out, "{indent}argv.push({flag_lit}.to_owned());");
             let _ = writeln!(out, "{indent}argv.push({value_expr}.to_string());");
         }

@@ -10,7 +10,7 @@ use usage_rs::spec::Effect;
 pub(crate) const MAX_COUNT_FLAG_REPEAT: u64 = 32;
 
 /// Strategy for naming generated MCP tools from a CLI's command path.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum ToolNaming {
     /// Join command segments with `_` without a program prefix (e.g. `ai sync` -> `ai_sync`).
@@ -23,7 +23,7 @@ pub enum ToolNaming {
 }
 
 /// Controls whether global flags declared on ancestor commands appear on every generated tool.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum GlobalFlagPolicy {
     /// Include visible global flags from the root and ancestor commands on each leaf tool.
@@ -35,7 +35,7 @@ pub enum GlobalFlagPolicy {
 
 /// Controls whether a command that declares both subcommands and its own flags/arguments is also
 /// emitted as a directly invokable tool when `subcommand_required` is false.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum ParentCommandPolicy {
     /// Emit a parent command as a tool when `subcommand_required` is false and it declares flags or arguments.
@@ -46,7 +46,7 @@ pub enum ParentCommandPolicy {
 }
 
 /// Controls how `usage-rs` `Effect` metadata maps to MCP `openWorldHint`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum OpenWorldHintPolicy {
     /// Leave `openWorldHint` unset (`None`) unless overridden by the caller.
@@ -59,7 +59,7 @@ pub enum OpenWorldHintPolicy {
 }
 
 /// Configuration controlling tool discovery, naming, filtering, and schema hints.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct McpOptions {
     /// How command paths map to MCP tool names.
@@ -159,7 +159,7 @@ impl From<Effect> for CommandEffect {
 }
 
 /// SDK-agnostic representation of MCP tool annotation hints.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct ToolAnnotationsSpec {
@@ -241,7 +241,7 @@ pub enum ParameterType {
 }
 
 /// How an MCP parameter maps back into CLI `argv` tokens.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ParameterBinding {
@@ -284,10 +284,10 @@ pub enum ParameterBinding {
 }
 
 /// Normalized description of a single MCP tool parameter derived from a CLI flag or positional arg.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ParameterDescriptor {
-    /// JSON Schema property name (snake_case identifier).
+    /// JSON Schema property name (`snake_case` identifier).
     pub name: String,
     /// Human-readable description from CLI help text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -369,3 +369,13 @@ impl ServerCatalog {
             .collect()
     }
 }
+
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<McpOptions>();
+    assert_send_sync::<ToolAnnotationsSpec>();
+    assert_send_sync::<ParameterBinding>();
+    assert_send_sync::<ParameterDescriptor>();
+    assert_send_sync::<ToolDescriptor>();
+    assert_send_sync::<ServerCatalog>();
+};

@@ -30,6 +30,15 @@ pub(crate) fn ensure_unique_tool_names(tools: &[ToolDescriptor]) -> Result<(), B
     Ok(())
 }
 
+pub(crate) fn normalize_negate_flag(raw: Option<&str>) -> Option<String> {
+    let raw = raw?;
+    if raw.starts_with('-') {
+        Some(raw.to_owned())
+    } else {
+        Some(format!("--{raw}"))
+    }
+}
+
 pub(crate) fn format_tool_name(bin: &str, path: &[&str], naming: &ToolNaming) -> String {
     let sanitized_bin = sanitize_identifier(bin, "cli");
     let joined_path = path
@@ -81,7 +90,7 @@ pub(crate) fn sanitize_identifier(raw: &str, fallback: &str) -> String {
     }
     if out.is_empty() {
         fallback.to_owned()
-    } else if out.as_bytes()[0].is_ascii_digit() {
+    } else if out.as_bytes().first().is_some_and(u8::is_ascii_digit) {
         format!("_{out}")
     } else {
         out
@@ -99,7 +108,7 @@ pub(crate) fn unique_snake_key(raw: &str, used: &mut BTreeSet<String>) -> String
         if used.insert(candidate.clone()) {
             return candidate;
         }
-        suffix += 1;
+        suffix = suffix.saturating_add(1);
     }
 }
 
@@ -115,130 +124,15 @@ pub(crate) fn max_option_effect(
     }
 }
 
-pub(crate) fn infer_scalar_type_from_binding(binding_type: Option<&str>) -> ParameterType {
-    let Some(raw) = binding_type else {
-        return ParameterType::String;
-    };
-    let unwrapped = unwrap_container_type(raw);
-    match unwrapped {
-        "bool" => ParameterType::Boolean,
-        "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "i8" | "i16" | "i32" | "i64" | "i128"
-        | "isize" => ParameterType::Integer,
-        "f32" | "f64" => ParameterType::Number,
-        _ => ParameterType::String,
-    }
-}
-
-fn unwrap_container_type(raw: &str) -> &str {
-    let mut current = raw.trim();
-    while let Some(inner) = strip_generic(current, "Option")
-        .or_else(|| strip_generic(current, "Vec"))
-        .or_else(|| strip_generic(current, "Box"))
-    {
-        current = inner.trim();
-    }
-    current.rsplit("::").next().unwrap_or(current)
-}
-
-fn strip_generic<'a>(raw: &'a str, wrapper: &str) -> Option<&'a str> {
-    let end = raw.strip_suffix('>')?;
-    let open_idx = end.find('<')?;
-    let head = end[..open_idx].trim();
-    let short_head = head.rsplit("::").next().unwrap_or(head);
-    if short_head == wrapper {
-        Some(&end[open_idx + 1..])
-    } else {
-        None
-    }
-}
-
-pub(crate) fn scalar_to_array_type(scalar: ParameterType) -> ParameterType {
-    match scalar {
-        ParameterType::Integer | ParameterType::IntegerArray => ParameterType::IntegerArray,
-        ParameterType::Number | ParameterType::NumberArray => ParameterType::NumberArray,
-        ParameterType::String | ParameterType::Boolean | ParameterType::StringArray => {
-            ParameterType::StringArray
-        }
-    }
-}
-
 pub(crate) fn build_json_schema(parameters: &[ParameterDescriptor]) -> Map<String, Value> {
     let mut properties = Map::new();
     let mut required = Vec::new();
 
     for param in parameters {
-        let mut prop = Map::new();
-        match param.param_type {
-            ParameterType::String => {
-                prop.insert("type".to_owned(), Value::String("string".to_owned()));
-                if !param.choices.is_empty() {
-                    prop.insert(
-                        "enum".to_owned(),
-                        Value::Array(param.choices.iter().cloned().map(Value::String).collect()),
-                    );
-                }
-            }
-            ParameterType::Boolean => {
-                prop.insert("type".to_owned(), Value::String("boolean".to_owned()));
-            }
-            ParameterType::Integer => {
-                prop.insert("type".to_owned(), Value::String("integer".to_owned()));
-                if matches!(param.binding, ParameterBinding::CountFlag { .. }) {
-                    prop.insert("minimum".to_owned(), Value::from(0));
-                    prop.insert("maximum".to_owned(), Value::from(MAX_COUNT_FLAG_REPEAT));
-                }
-            }
-            ParameterType::Number => {
-                prop.insert("type".to_owned(), Value::String("number".to_owned()));
-            }
-            ParameterType::StringArray => {
-                prop.insert("type".to_owned(), Value::String("array".to_owned()));
-                let mut items = Map::new();
-                items.insert("type".to_owned(), Value::String("string".to_owned()));
-                if !param.choices.is_empty() {
-                    items.insert(
-                        "enum".to_owned(),
-                        Value::Array(param.choices.iter().cloned().map(Value::String).collect()),
-                    );
-                }
-                prop.insert("items".to_owned(), Value::Object(items));
-            }
-            ParameterType::IntegerArray => {
-                prop.insert("type".to_owned(), Value::String("array".to_owned()));
-                let mut items = Map::new();
-                items.insert("type".to_owned(), Value::String("integer".to_owned()));
-                prop.insert("items".to_owned(), Value::Object(items));
-            }
-            ParameterType::NumberArray => {
-                prop.insert("type".to_owned(), Value::String("array".to_owned()));
-                let mut items = Map::new();
-                items.insert("type".to_owned(), Value::String("number".to_owned()));
-                prop.insert("items".to_owned(), Value::Object(items));
-            }
-        }
-
-        if let Some(description) = &param.description {
-            prop.insert("description".to_owned(), Value::String(description.clone()));
-        }
-
-        if !param.defaults.is_empty() {
-            if matches!(
-                param.param_type,
-                ParameterType::StringArray
-                    | ParameterType::IntegerArray
-                    | ParameterType::NumberArray
-            ) {
-                prop.insert(
-                    "default".to_owned(),
-                    Value::Array(param.defaults.iter().cloned().map(Value::String).collect()),
-                );
-            } else if let Some(first) = param.defaults.first() {
-                let default_value = parse_default_value(first, param.param_type);
-                prop.insert("default".to_owned(), default_value);
-            }
-        }
-
-        properties.insert(param.name.clone(), Value::Object(prop));
+        properties.insert(
+            param.name.clone(),
+            Value::Object(build_property_schema(param)),
+        );
         if param.required {
             required.push(Value::String(param.name.clone()));
         }
@@ -254,6 +148,97 @@ pub(crate) fn build_json_schema(parameters: &[ParameterDescriptor]) -> Map<Strin
     schema
 }
 
+fn build_property_schema(param: &ParameterDescriptor) -> Map<String, Value> {
+    let mut prop = Map::new();
+    insert_type_schema(&mut prop, param);
+
+    if let Some(description) = &param.description {
+        prop.insert("description".to_owned(), Value::String(description.clone()));
+    }
+    if let Some(default_value) = build_default_value(param) {
+        prop.insert("default".to_owned(), default_value);
+    }
+    prop
+}
+
+fn insert_type_schema(prop: &mut Map<String, Value>, param: &ParameterDescriptor) {
+    match param.param_type {
+        ParameterType::String => {
+            prop.insert("type".to_owned(), Value::String("string".to_owned()));
+            if !param.choices.is_empty() {
+                prop.insert(
+                    "enum".to_owned(),
+                    Value::Array(param.choices.iter().cloned().map(Value::String).collect()),
+                );
+            }
+        }
+        ParameterType::Boolean => {
+            prop.insert("type".to_owned(), Value::String("boolean".to_owned()));
+        }
+        ParameterType::Integer => {
+            prop.insert("type".to_owned(), Value::String("integer".to_owned()));
+            if matches!(param.binding, ParameterBinding::CountFlag { .. }) {
+                prop.insert("minimum".to_owned(), Value::from(0));
+                prop.insert("maximum".to_owned(), Value::from(MAX_COUNT_FLAG_REPEAT));
+            }
+        }
+        ParameterType::Number => {
+            prop.insert("type".to_owned(), Value::String("number".to_owned()));
+        }
+        ParameterType::StringArray => {
+            insert_array_type_schema(prop, "string", &param.choices);
+        }
+        ParameterType::IntegerArray => {
+            insert_array_type_schema(prop, "integer", &[]);
+        }
+        ParameterType::NumberArray => {
+            insert_array_type_schema(prop, "number", &[]);
+        }
+    }
+}
+
+fn insert_array_type_schema(prop: &mut Map<String, Value>, item_type: &str, choices: &[String]) {
+    prop.insert("type".to_owned(), Value::String("array".to_owned()));
+    let mut items = Map::new();
+    items.insert("type".to_owned(), Value::String(item_type.to_owned()));
+    if !choices.is_empty() {
+        items.insert(
+            "enum".to_owned(),
+            Value::Array(choices.iter().cloned().map(Value::String).collect()),
+        );
+    }
+    prop.insert("items".to_owned(), Value::Object(items));
+}
+
+fn build_default_value(param: &ParameterDescriptor) -> Option<Value> {
+    if param.defaults.is_empty() {
+        return None;
+    }
+    match param.param_type {
+        ParameterType::StringArray => Some(Value::Array(
+            param.defaults.iter().cloned().map(Value::String).collect(),
+        )),
+        ParameterType::IntegerArray => Some(Value::Array(
+            param
+                .defaults
+                .iter()
+                .map(|raw| parse_default_value(raw, ParameterType::Integer))
+                .collect(),
+        )),
+        ParameterType::NumberArray => Some(Value::Array(
+            param
+                .defaults
+                .iter()
+                .map(|raw| parse_default_value(raw, ParameterType::Number))
+                .collect(),
+        )),
+        scalar => param
+            .defaults
+            .first()
+            .map(|first| parse_default_value(first, scalar)),
+    }
+}
+
 fn parse_default_value(raw: &str, param_type: ParameterType) -> Value {
     match param_type {
         ParameterType::Boolean => match raw {
@@ -261,20 +246,83 @@ fn parse_default_value(raw: &str, param_type: ParameterType) -> Value {
             "false" => Value::Bool(false),
             _ => Value::String(raw.to_owned()),
         },
-        ParameterType::Integer => match raw.parse::<i64>() {
-            Ok(parsed) => Value::from(parsed),
-            Err(_) => Value::String(raw.to_owned()),
-        },
-        ParameterType::Number => match raw.parse::<f64>() {
-            Ok(parsed) => match serde_json::Number::from_f64(parsed) {
-                Some(number) => Value::Number(number),
-                None => Value::String(raw.to_owned()),
-            },
-            Err(_) => Value::String(raw.to_owned()),
-        },
+        ParameterType::Integer => {
+            if let Ok(num) = raw.parse::<i64>() {
+                Value::from(num)
+            } else {
+                // Preserve symbolic CLI defaults (for example env vars) as raw strings.
+                Value::String(raw.to_owned())
+            }
+        }
+        ParameterType::Number => {
+            if let Ok(num) = raw.parse::<f64>()
+                && let Some(json_num) = serde_json::Number::from_f64(num)
+            {
+                Value::Number(json_num)
+            } else {
+                // Preserve non-JSON-number defaults (for example `inf`) as raw strings.
+                Value::String(raw.to_owned())
+            }
+        }
         ParameterType::String
         | ParameterType::StringArray
         | ParameterType::IntegerArray
         | ParameterType::NumberArray => Value::String(raw.to_owned()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn param_with_defaults(param_type: ParameterType, defaults: &[&str]) -> ParameterDescriptor {
+        ParameterDescriptor {
+            name: "sample".to_owned(),
+            description: None,
+            param_type,
+            required: false,
+            choices: Vec::new(),
+            accepted_choices: Vec::new(),
+            strict_choices: false,
+            ignore_case: false,
+            defaults: defaults.iter().map(|value| (*value).to_owned()).collect(),
+            binding: ParameterBinding::ValueFlag {
+                flag: "--sample".to_owned(),
+                multiple: matches!(
+                    param_type,
+                    ParameterType::StringArray
+                        | ParameterType::IntegerArray
+                        | ParameterType::NumberArray
+                ),
+                variadic: false,
+                require_equals: false,
+                delimiter: None,
+            },
+        }
+    }
+
+    #[test]
+    fn typed_array_defaults_emit_json_numbers_and_preserve_symbolic_strings() {
+        let int_schema = build_json_schema(&[param_with_defaults(
+            ParameterType::IntegerArray,
+            &["1", "2", "auto"],
+        )]);
+        assert_eq!(
+            int_schema["properties"]["sample"]["default"],
+            json!([1, 2, "auto"]),
+            "IntegerArray defaults must parse integers and preserve symbolic strings"
+        );
+
+        let num_schema = build_json_schema(&[param_with_defaults(
+            ParameterType::NumberArray,
+            &["0.5", "inf"],
+        )]);
+        assert_eq!(
+            num_schema["properties"]["sample"]["default"],
+            json!([0.5, "inf"]),
+            "NumberArray defaults must parse finite floats and preserve non-JSON values"
+        );
     }
 }
