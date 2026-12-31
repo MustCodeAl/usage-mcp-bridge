@@ -4,6 +4,12 @@ All notable changes to `usage-mcp-bridge` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-31
+
+### Changed
+
+- Bumped optional `rust-mcp-sdk` dependency floor to `2.4` and `rmcp` dependency floor to `3.17`, and refreshed lockfile dependencies (`serde_json 1.0.158`, `thiserror 2.0.28`, `tokio 1.55.1`).
+
 ## [0.2.0] - 2026-12-31
 
 ### Changed

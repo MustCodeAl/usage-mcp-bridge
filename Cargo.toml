@@ -1,6 +1,6 @@
 [package]
 name = "usage-mcp-bridge"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 authors = ["MustCodeAl"]
@@ -30,8 +30,8 @@ required-features = ["cli"]
 
 [dependencies]
 async-trait = { version = "0.1", optional = true }
-rmcp = { version = "3.14", default-features = false, features = ["server"], optional = true }
-rust-mcp-sdk = { version = "2.3", default-features = false, features = ["server"], optional = true }
+rmcp = { version = "3.17", default-features = false, features = ["server"], optional = true }
+rust-mcp-sdk = { version = "2.4", default-features = false, features = ["server"], optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
